@@ -1,4 +1,5 @@
 """Core logic: data, model, SHAP explanation, risk scoring, recommendations."""
+import json
 from pathlib import Path
 
 import joblib
@@ -61,17 +62,42 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
     return d
 
 
-def train(save: bool = True) -> dict:
-    df = add_features(load_data())
-    X, y = df[FEATURES], df["failure"]
-    Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.25, stratify=y, random_state=42)
+PARAMS_FILE = ROOT / "src" / "best_params.json"
+MODEL_VERSION = 2  # bump when the training recipe changes so stale saved models are retrained
+DEFAULT_PARAMS = {
+    "Random Forest": dict(n_estimators=400, min_samples_leaf=2, class_weight="balanced_subsample"),
+    "XGBoost": dict(n_estimators=400, max_depth=4, learning_rate=0.05, subsample=0.9, colsample_bytree=0.9),
+}
+
+
+def tuned_params() -> dict:
+    """Hyper-parameters found by the cross-validated search (src/best_params.json), else defaults."""
+    params = {k: dict(v) for k, v in DEFAULT_PARAMS.items()}
+    if PARAMS_FILE.exists():
+        for name, p in json.loads(PARAMS_FILE.read_text()).items():
+            params[name] = p
+    return params
+
+
+def train(save: bool = True, use_synthetic: bool = True) -> dict:
+    """Train on original-train rows (+ synthetic rows); evaluate only on the untouched original hold-out."""
+    raw = load_data()
+    tr_idx, te_idx = train_test_split(raw.index, test_size=0.25, stratify=raw["failure"], random_state=42)
+    real_tr, real_te = raw.loc[tr_idx], raw.loc[te_idx]
+    parts = [add_features(real_tr)[FEATURES + ["failure"]]]
+    n_syn = 0
+    if use_synthetic:
+        import augment  # local import: augment itself imports core
+        syn = add_features(augment.synthetic_training_rows(real_tr))
+        parts.append(syn[FEATURES + ["failure"]])
+        n_syn = len(syn)
+    train_df = pd.concat(parts, ignore_index=True)
+    Xtr, ytr = train_df[FEATURES], train_df["failure"]
+    Xte, yte = add_features(real_te)[FEATURES], real_te["failure"]
+    params = tuned_params()
     candidates = {
-        "Random Forest": RandomForestClassifier(
-            n_estimators=400, min_samples_leaf=2, class_weight="balanced_subsample",
-            n_jobs=-1, random_state=42),
-        "XGBoost": XGBClassifier(
-            n_estimators=400, max_depth=4, learning_rate=0.05, subsample=0.9,
-            colsample_bytree=0.9, eval_metric="logloss", random_state=42),
+        "Random Forest": RandomForestClassifier(**params["Random Forest"], n_jobs=-1, random_state=42),
+        "XGBoost": XGBClassifier(**params["XGBoost"], eval_metric="logloss", random_state=42),
     }
     scores, fitted = {}, {}
     for name, m in candidates.items():
@@ -83,7 +109,9 @@ def train(save: bool = True) -> dict:
                             f1=f1_score(yte, pred))
         fitted[name] = m
     best = max(scores, key=lambda k: scores[k]["auc"])
-    bundle = {"model": fitted[best], "name": best, "scores": scores, "features": FEATURES}
+    bundle = {"model": fitted[best], "name": best, "scores": scores, "features": FEATURES,
+              "version": MODEL_VERSION, "n_original_train": len(real_tr), "n_synthetic": n_syn,
+              "n_holdout": len(real_te), "params": params[best]}
     if save:
         MODEL.parent.mkdir(exist_ok=True)
         joblib.dump(bundle, MODEL)
@@ -102,7 +130,7 @@ def load_bundle() -> dict:
     if not MODEL.exists():
         return train()
     bundle = joblib.load(MODEL)
-    if bundle.get("features") != FEATURES:  # stale model from an older feature set
+    if bundle.get("features") != FEATURES or bundle.get("version") != MODEL_VERSION:  # stale saved model
         return train()
     return bundle
 

@@ -23,7 +23,10 @@ import ui
 
 ui.setup("Model Performance", "📊")
 pred = ui.get_predictor()
-st.caption(f"Deployed model: **{pred.bundle['name']}** · evaluated on the 25% hold-out set the model never saw.")
+b = pred.bundle
+st.caption(f"Deployed model: **{b['name']}** · trained on {b.get('n_original_train', '?'):,} original + "
+           f"{b.get('n_synthetic', 0):,} synthetic rows · evaluated only on the {b.get('n_holdout', '?'):,} "
+           "original hold-out rows the model never saw (no synthetic rows in the test set).")
 
 Xte, yte = core.holdout()
 p = pred.model.predict_proba(Xte)[:, 1]

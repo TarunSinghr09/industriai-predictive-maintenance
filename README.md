@@ -53,10 +53,12 @@ Random Forest and XGBoost are trained on engineered features (temperature differ
 
 | Model | ROC-AUC | Recall | Precision | F1 |
 |---|---|---|---|---|
-| Random Forest | 0.984 | 0.835 | 1.000 | 0.910 |
-| XGBoost (deployed) | 0.990 | 0.835 | 0.986 | 0.904 |
+| Random Forest | 0.981 | 0.835 | 1.000 | 0.910 |
+| XGBoost (deployed) | 0.987 | 0.835 | 1.000 | 0.910 |
 
-25% stratified hold-out (2,500 rows, 85 failures), default threshold 0.5, no tuning on the hold-out. 5-fold cross-validation on all data gives F1 0.916 (RF) and 0.912 (XGBoost).
+Evaluated on a 25% stratified hold-out of the **original** data (2,500 rows, 85 failures) at the default threshold 0.5. Hyper-parameters were tuned with a cross-validated randomised search (`src/best_params.json`), never on the hold-out. 5-fold cross-validation gives F1 0.916 +/- 0.021 for both models.
+
+**Extended dataset.** `data/ai4i2020_extended.csv` holds the 10,000 original rows plus 20,000 synthetic rows (column `source`). Synthetic rows are generated from the training data's statistics (means, spreads, correlations, tool-wear distribution) with labels from the dataset's failure rules (`src/augment.py`), and are used for **training only**; no synthetic row is ever in the test set. Regenerate with `python src/augment.py`.
 
 **Why recall stops at about 0.84:** the model catches every heat, power and overstrain failure (71 of 71). The missed ones are Tool Wear Failures, which the dataset generates at a random point between 200 and 240 min of wear, so they cannot be predicted from the sensor values. Flagging every high-wear machine would raise recall to 0.98 but drop precision to 0.31.
 
