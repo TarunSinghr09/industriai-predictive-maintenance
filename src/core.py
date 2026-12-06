@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import shap
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import precision_score, recall_score, roc_auc_score
+from sklearn.metrics import f1_score, precision_score, recall_score, roc_auc_score
 from sklearn.model_selection import train_test_split
 from xgboost import XGBClassifier
 
@@ -22,13 +22,19 @@ RAW = {
     "Tool wear [min]": "tool_wear",
 }
 FEATURES = ["air_temp", "proc_temp", "speed", "torque", "tool_wear",
-            "temp_diff", "power_w", "wear_torque", "type_code"]
+            "temp_diff", "power_w", "wear_torque", "type_code",
+            "flag_twf", "flag_hdf", "flag_pwf", "flag_osf"]
 LABELS = {
     "air_temp": "Air temperature", "proc_temp": "Process temperature",
     "speed": "Rotational speed", "torque": "Torque", "tool_wear": "Tool wear",
     "temp_diff": "Temp difference (proc - air)", "power_w": "Mechanical power",
     "wear_torque": "Wear x Torque (overstrain)", "type_code": "Product type",
+    "flag_twf": "Tool-wear rule (wear >= 200 min)",
+    "flag_hdf": "Heat-dissipation rule",
+    "flag_pwf": "Power-band rule",
+    "flag_osf": "Overstrain rule",
 }
+OSF_LIMIT = {0: 11000, 1: 12000, 2: 13000}  # wear x torque limit by product type L / M / H
 FAILURE_MODES = {
     "TWF": "Tool Wear Failure", "HDF": "Heat Dissipation Failure",
     "PWF": "Power Failure", "OSF": "Overstrain Failure", "RNF": "Random Failure",
@@ -47,6 +53,11 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
     d["temp_diff"] = d["proc_temp"] - d["air_temp"]
     d["power_w"] = d["torque"] * d["speed"] * 2 * np.pi / 60
     d["wear_torque"] = d["tool_wear"] * d["torque"]
+    # Domain-rule flags: the known physical failure conditions of the machine
+    d["flag_twf"] = (d["tool_wear"] >= 200).astype(int)
+    d["flag_hdf"] = ((d["temp_diff"] < 8.6) & (d["speed"] < 1380)).astype(int)
+    d["flag_pwf"] = ((d["power_w"] < 3500) | (d["power_w"] > 9000)).astype(int)
+    d["flag_osf"] = (d["wear_torque"] > d["type_code"].map(OSF_LIMIT)).astype(int)
     return d
 
 
@@ -54,14 +65,13 @@ def train(save: bool = True) -> dict:
     df = add_features(load_data())
     X, y = df[FEATURES], df["failure"]
     Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.25, stratify=y, random_state=42)
-    pos_w = (ytr == 0).sum() / (ytr == 1).sum()
     candidates = {
         "Random Forest": RandomForestClassifier(
-            n_estimators=300, min_samples_leaf=3, class_weight="balanced_subsample",
+            n_estimators=400, min_samples_leaf=2, class_weight="balanced_subsample",
             n_jobs=-1, random_state=42),
         "XGBoost": XGBClassifier(
-            n_estimators=300, max_depth=4, learning_rate=0.05, subsample=0.9,
-            scale_pos_weight=pos_w, eval_metric="logloss", random_state=42),
+            n_estimators=400, max_depth=4, learning_rate=0.05, subsample=0.9,
+            colsample_bytree=0.9, eval_metric="logloss", random_state=42),
     }
     scores, fitted = {}, {}
     for name, m in candidates.items():
@@ -69,10 +79,11 @@ def train(save: bool = True) -> dict:
         p = m.predict_proba(Xte)[:, 1]
         pred = (p >= 0.5).astype(int)
         scores[name] = dict(auc=roc_auc_score(yte, p), recall=recall_score(yte, pred),
-                            precision=precision_score(yte, pred, zero_division=0))
+                            precision=precision_score(yte, pred, zero_division=0),
+                            f1=f1_score(yte, pred))
         fitted[name] = m
     best = max(scores, key=lambda k: scores[k]["auc"])
-    bundle = {"model": fitted[best], "name": best, "scores": scores}
+    bundle = {"model": fitted[best], "name": best, "scores": scores, "features": FEATURES}
     if save:
         MODEL.parent.mkdir(exist_ok=True)
         joblib.dump(bundle, MODEL)
@@ -90,7 +101,10 @@ def holdout():
 def load_bundle() -> dict:
     if not MODEL.exists():
         return train()
-    return joblib.load(MODEL)
+    bundle = joblib.load(MODEL)
+    if bundle.get("features") != FEATURES:  # stale model from an older feature set
+        return train()
+    return bundle
 
 
 class Predictor:
@@ -147,7 +161,7 @@ def rule_flags(r: pd.Series) -> list[str]:
         flags.append("HDF")
     if power < 3500 or power > 9000:
         flags.append("PWF")
-    limit = {0: 11000, 1: 12000, 2: 13000}[int(r["type_code"])]
+    limit = OSF_LIMIT[int(r["type_code"])]
     if r["tool_wear"] * r["torque"] > limit:
         flags.append("OSF")
     return flags

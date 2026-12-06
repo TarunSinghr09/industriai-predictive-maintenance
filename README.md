@@ -49,14 +49,18 @@ Predicts machine failure, explains every prediction with SHAP, prioritizes risk 
 - **Maintenance logic:** physics-based failure-mode rules (tool wear, heat dissipation, power, overstrain) combined with model risk.
 
 ## Model
-Random Forest and XGBoost are trained on engineered features (temperature difference, mechanical power, wear x torque); the one with the best ROC-AUC is deployed.
+Random Forest and XGBoost are trained on engineered features (temperature difference, mechanical power, wear x torque) plus four domain-rule flags (tool wear, heat dissipation, power band, overstrain); the one with the best ROC-AUC is deployed.
 
-| Model | ROC-AUC | Recall | Precision |
-|---|---|---|---|
-| Random Forest | 0.971 | 0.812 | 0.908 |
-| XGBoost | 0.982 | 0.859 | 0.689 |
+| Model | ROC-AUC | Recall | Precision | F1 |
+|---|---|---|---|---|
+| Random Forest | 0.984 | 0.835 | 1.000 | 0.910 |
+| XGBoost (deployed) | 0.990 | 0.835 | 0.986 | 0.904 |
 
-25% stratified hold-out. The dataset is simulated/synthetic (UCI AI4I 2020), so results are a prototype benchmark, not proof of real-plant performance.
+25% stratified hold-out (2,500 rows, 85 failures), default threshold 0.5, no tuning on the hold-out. 5-fold cross-validation on all data gives F1 0.916 (RF) and 0.912 (XGBoost).
+
+**Why recall stops at about 0.84:** the model catches every heat, power and overstrain failure (71 of 71). The missed ones are Tool Wear Failures, which the dataset generates at a random point between 200 and 240 min of wear, so they cannot be predicted from the sensor values. Flagging every high-wear machine would raise recall to 0.98 but drop precision to 0.31.
+
+The dataset is simulated/synthetic (UCI AI4I 2020) and its failure rules are known, which the rule flags exploit, so results are a prototype benchmark, not proof of real-plant performance.
 
 ## Tech stack
 Python, Pandas, scikit-learn, XGBoost, SHAP, Streamlit, Plotly, pytest, GitHub Actions, Docker.
