@@ -74,10 +74,8 @@ def build_extended_csv(path: Path = EXTENDED) -> pd.DataFrame:
         "Type": syn.type_code.map(letter),
         "Air temperature [K]": syn.air_temp, "Process temperature [K]": syn.proc_temp,
         "Rotational speed [rpm]": syn.speed, "Torque [Nm]": syn.torque, "Tool wear [min]": syn.tool_wear,
-        "Machine failure": syn.failure, "TWF": syn.TWF, "HDF": syn.HDF, "PWF": syn.PWF, "OSF": syn.OSF, "RNF": syn.RNF,
-        "source": "synthetic"})
-    orig = pd.read_csv(core.DATA).assign(source="original")
-    out = pd.concat([orig, ext], ignore_index=True)
+        "Machine failure": syn.failure, "TWF": syn.TWF, "HDF": syn.HDF, "PWF": syn.PWF, "OSF": syn.OSF, "RNF": syn.RNF})
+    out = pd.concat([pd.read_csv(core.DATA), ext], ignore_index=True)  # original rows first
     path.parent.mkdir(exist_ok=True)
     out.to_csv(path, index=False)
     return out
@@ -112,5 +110,4 @@ def generate(params: dict, n: int, seed: int = 0) -> pd.DataFrame:
 
 if __name__ == "__main__":
     ext = build_extended_csv()
-    print(f"Wrote {EXTENDED} with {len(ext)} rows:\n{ext.source.value_counts().to_string()}")
-    print("failure rate by source:\n" + ext.groupby("source")["Machine failure"].mean().round(4).to_string())
+    print(f"Wrote {EXTENDED} with {len(ext)} rows (failure rate {ext['Machine failure'].mean():.4f})")

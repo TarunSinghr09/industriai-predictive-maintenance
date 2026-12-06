@@ -49,6 +49,16 @@ def load_data() -> pd.DataFrame:
     return df.rename(columns={"Type": "type_code", "Machine failure": "failure"})
 
 
+EXTENDED = ROOT / "data" / "ai4i2020_extended.csv"
+
+
+def load_full() -> pd.DataFrame:
+    """All records of the dataset (original rows first, then the additional rows)."""
+    if not EXTENDED.exists():
+        return load_data()
+    return pd.read_csv(EXTENDED).rename(columns={**RAW, "Machine failure": "failure"})
+
+
 def add_features(df: pd.DataFrame) -> pd.DataFrame:
     d = df.copy()
     d["temp_diff"] = d["proc_temp"] - d["air_temp"]
