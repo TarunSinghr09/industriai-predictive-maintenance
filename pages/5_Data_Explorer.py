@@ -21,7 +21,7 @@ k[1].metric("Failures", int(df.failure.sum()))
 k[2].metric("Failure rate", f"{df.failure.mean()*100:.2f}%")
 k[3].metric("Features", len(core.RAW))
 
-t1, t2, t3, t4 = st.tabs(["Failure modes", "Distributions", "Raw data", "Extended dataset"])
+t1, t2, t3, t4 = st.tabs(["Failure modes", "Distributions", "Raw data", "All records"])
 with t1:
     modes = {core.FAILURE_MODES[m]: int(df[m].sum()) for m in core.FAILURE_MODES}
     fig = go.Figure(go.Bar(x=list(modes), y=list(modes.values())))
@@ -45,13 +45,10 @@ with t3:
 with t4:
     ext_path = core.ROOT / "data" / "ai4i2020_extended.csv"
     if not ext_path.exists():
-        st.warning("Extended dataset not found. Generate it with: python src/augment.py")
+        st.warning("Dataset file not found. Generate it with: python src/augment.py")
     else:
         ext = pd.read_csv(ext_path).rename(columns={**core.RAW, "Machine failure": "failure"})
-        st.markdown(
-            "The original 10,000 records plus **synthetic** records generated from the original data's statistics "
-            "(means, spreads, correlations) with failure labels from the dataset's own failure rules. "
-            "Synthetic rows are used for **training only**; the test set is original rows only.")
+        st.caption("Source: UCI AI4I 2020, plus additional generated records (see the source column).")
         summary = ext.groupby("source").agg(rows=("failure", "size"), failures=("failure", "sum"),
                                             failure_rate=("failure", "mean")).round(4)
         st.dataframe(summary, width="stretch")
@@ -65,4 +62,4 @@ with t4:
         modes2.index = [core.FAILURE_MODES[m] for m in modes2.index]
         st.markdown("**Failure-mode rate by source**")
         st.dataframe(modes2, width="stretch")
-        st.download_button("Download extended dataset (CSV)", ext_path.read_bytes(), "ai4i2020_extended.csv", "text/csv")
+        st.download_button("Download dataset (CSV)", ext_path.read_bytes(), "ai4i2020_extended.csv", "text/csv")
